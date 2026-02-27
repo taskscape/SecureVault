@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PasswApp Login</title>
+    <style>
+        :root {
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            color: #0f172a;
+            background: linear-gradient(145deg, #e2e8f0, #f8fafc);
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+        }
+
+        .card {
+            width: min(92vw, 380px);
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 14px;
+            padding: 24px;
+            box-shadow: 0 18px 30px rgba(15, 23, 42, 0.12);
+        }
+
+        h1 {
+            margin: 0 0 8px;
+            font-size: 24px;
+        }
+
+        p {
+            margin: 0 0 16px;
+            color: #475569;
+            font-size: 14px;
+        }
+
+        label {
+            display: block;
+            margin-top: 12px;
+            margin-bottom: 6px;
+            font-size: 14px;
+            color: #334155;
+        }
+
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #94a3b8;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 14px;
+        }
+
+        button {
+            margin-top: 16px;
+            width: 100%;
+            border: none;
+            border-radius: 8px;
+            background: #0ea5e9;
+            color: #ffffff;
+            padding: 10px 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.7;
+            cursor: not-allowed;
+        }
+
+        .status {
+            margin-top: 12px;
+            min-height: 20px;
+            color: #b91c1c;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+<main class="card">
+    <h1>Sign In</h1>
+    <p>Enter credentials to access PasswApp.</p>
+
+    <form id="loginForm">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required />
+
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required />
+
+        <button id="submitButton" type="submit">Sign In</button>
+    </form>
+
+    <div id="status" class="status"></div>
+</main>
+
+<script>
+    async function checkExistingSession() {
+        const response = await fetch("/api/auth/status", { credentials: "same-origin" });
+        if (!response.ok) {
+            return;
+        }
+
+        const payload = await response.json();
+        if (payload.authenticated) {
+            window.location.replace("/");
+        }
+    }
+
+    async function login(username, password) {
+        const response = await fetch("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ username, password })
+        });
+
+        if (!response.ok) {
+            throw new Error("Invalid username or password.");
+        }
+    }
+
+    const form = document.getElementById("loginForm");
+    const status = document.getElementById("status");
+    const submitButton = document.getElementById("submitButton");
+
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        status.textContent = "";
+        submitButton.disabled = true;
+
+        const formData = new FormData(form);
+        const username = String(formData.get("username") ?? "");
+        const password = String(formData.get("password") ?? "");
+
+        try {
+            await login(username, password);
+            window.location.replace("/");
+        } catch (error) {
+            status.textContent = error instanceof Error ? error.message : "Sign-in failed.";
+        } finally {
+            submitButton.disabled = false;
+        }
+    });
+
+    checkExistingSession().catch(() => {
+        // Keep users on login page when status check fails.
+    });
+</script>
+</body>
+</html>

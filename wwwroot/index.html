@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Password manager</title>
+    <style>
+        :root {
+            font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+            color: #0f172a;
+            background: linear-gradient(140deg, #f8fafc, #e2e8f0 60%, #dbeafe);
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+        }
+
+        .app {
+            max-width: 960px;
+            margin: 40px auto;
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 24px;
+            box-shadow: 0 20px 35px rgba(15, 23, 42, 0.1);
+        }
+
+        h1 {
+            margin-top: 0;
+            margin-bottom: 8px;
+        }
+
+        .sub {
+            color: #334155;
+            margin-top: 0;
+        }
+
+        .panel {
+            border: 1px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 20px;
+        }
+
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .picker {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 13px;
+            color: #334155;
+        }
+
+        button {
+            border: none;
+            background: #0ea5e9;
+            color: white;
+            padding: 10px 16px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        button.secondary {
+            background: #1e293b;
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+            opacity: 0.7;
+        }
+
+        .status {
+            margin-top: 12px;
+            color: #0f172a;
+            font-size: 14px;
+        }
+
+        ul.files {
+            margin: 12px 0 0;
+            padding-left: 20px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+        }
+
+        th,
+        td {
+            padding: 10px;
+            border-bottom: 1px solid #e2e8f0;
+            text-align: left;
+            font-size: 14px;
+        }
+
+        .empty {
+            padding: 12px;
+            color: #475569;
+        }
+
+        @media (max-width: 700px) {
+            .app {
+                margin: 16px;
+                padding: 16px;
+            }
+
+            th,
+            td {
+                font-size: 13px;
+            }
+        }
+    </style>
+</head>
+<body>
+<div id="root"></div>
+
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+
+<script type="text/babel">
+    const { useEffect, useRef, useState } = React;
+
+    const MAGIC = new TextEncoder().encode("ENCZIP01");
+    const SALT_SIZE = 16;
+    const NONCE_SIZE = 12;
+    const TAG_SIZE = 16;
+    const PBKDF2_ITERATIONS = 210000;
+
+    function formatSize(bytes) {
+        if (bytes < 1024) return `${bytes} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    function concatArrays(chunks) {
+        const totalLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+        const output = new Uint8Array(totalLength);
+        let offset = 0;
+        for (const chunk of chunks) {
+            output.set(chunk, offset);
+            offset += chunk.length;
+        }
+        return output;
+    }
+
+    function triggerDownload(blob, fileName) {
+        const anchor = document.createElement("a");
+        const objectUrl = URL.createObjectURL(blob);
+        anchor.href = objectUrl;
+        anchor.download = fileName;
+        anchor.click();
+        URL.revokeObjectURL(objectUrl);
+    }
+
+    async function apiFetch(resource, options = {}) {
+        const response = await fetch(resource, {
+            credentials: "same-origin",
+            ...options
+        });
+
+        if (response.status === 401) {
+            window.location.replace("/login.html");
+            throw new Error("Authentication required.");
+        }
+
+        return response;
+    }
+
+    async function deriveKey(password, salt, usages) {
+        const material = await crypto.subtle.importKey(
+            "raw",
+            new TextEncoder().encode(password),
+            "PBKDF2",
+            false,
+            ["deriveKey"]
+        );
+
+        return crypto.subtle.deriveKey(
+            {
+                name: "PBKDF2",
+                salt,
+                iterations: PBKDF2_ITERATIONS,
+                hash: "SHA-256"
+            },
+            material,
+            {
+                name: "AES-GCM",
+                length: 256
+            },
+            false,
+            usages
+        );
+    }
+
+    function parseEncryptedPayload(payload) {
+        const minimumLength = MAGIC.length + SALT_SIZE + NONCE_SIZE + TAG_SIZE + 1;
+        if (!(payload instanceof Uint8Array) || payload.length < minimumLength) {
+            throw new Error("Archive is invalid.");
+        }
+
+        for (let i = 0; i < MAGIC.length; i += 1) {
+            if (payload[i] !== MAGIC[i]) {
+                throw new Error("Archive header is invalid.");
+            }
+        }
+
+        let offset = MAGIC.length;
+        const salt = payload.slice(offset, offset + SALT_SIZE);
+        offset += SALT_SIZE;
+
+        const nonce = payload.slice(offset, offset + NONCE_SIZE);
+        offset += NONCE_SIZE;
+
+        const tag = payload.slice(offset, offset + TAG_SIZE);
+        offset += TAG_SIZE;
+
+        const cipherText = payload.slice(offset);
+        return { salt, nonce, tag, cipherText };
+    }
+
+    function normalizeArchivePath(pathValue) {
+        const normalized = (pathValue ?? "")
+            .replace(/\\/g, "/")
+            .replace(/^\/+/, "");
+
+        const safeSegments = normalized
+            .split("/")
+            .filter((segment) => segment && segment !== "." && segment !== "..");
+
+        return safeSegments.join("/");
+    }
+
+    function buildEntryKey(entry) {
+        return `${entry.archivePath}|${entry.file.size}|${entry.file.lastModified}`;
+    }
+
+    function mergeEntries(currentEntries, newEntries) {
+        const merged = [...currentEntries];
+        const knownKeys = new Set(currentEntries.map(buildEntryKey));
+
+        for (const entry of newEntries) {
+            const key = buildEntryKey(entry);
+            if (!knownKeys.has(key)) {
+                merged.push(entry);
+                knownKeys.add(key);
+            }
+        }
+
+        return merged;
+    }
+
+    function createArchiveEntries(fileList) {
+        return Array.from(fileList ?? [])
+            .map((file) => {
+                const preferredPath = file.webkitRelativePath || file.name;
+                const archivePath = normalizeArchivePath(preferredPath);
+                return archivePath
+                    ? { file, archivePath }
+                    : null;
+            })
+            .filter((entry) => entry !== null);
+    }
+
+    async function createEncryptedArchive(entries, password) {
+        const zip = new JSZip();
+
+        for (const entry of entries) {
+            const content = await entry.file.arrayBuffer();
+            zip.file(entry.archivePath, content);
+        }
+
+        const zipBytes = await zip.generateAsync({
+            type: "uint8array",
+            compression: "DEFLATE",
+            compressionOptions: { level: 6 }
+        });
+
+        const salt = crypto.getRandomValues(new Uint8Array(SALT_SIZE));
+        const nonce = crypto.getRandomValues(new Uint8Array(NONCE_SIZE));
+        const key = await deriveKey(password, salt, ["encrypt"]);
+
+        const encryptedBuffer = await crypto.subtle.encrypt(
+            {
+                name: "AES-GCM",
+                iv: nonce,
+                tagLength: TAG_SIZE * 8
+            },
+            key,
+            zipBytes
+        );
+
+        const encryptedBytes = new Uint8Array(encryptedBuffer);
+        const tag = encryptedBytes.slice(encryptedBytes.length - TAG_SIZE);
+        const ciphertext = encryptedBytes.slice(0, encryptedBytes.length - TAG_SIZE);
+
+        return concatArrays([MAGIC, salt, nonce, tag, ciphertext]);
+    }
+
+    async function decryptArchive(encryptedPayload, password) {
+        const { salt, nonce, tag, cipherText } = parseEncryptedPayload(encryptedPayload);
+        const key = await deriveKey(password, salt, ["decrypt"]);
+
+        const encryptedWithTag = concatArrays([cipherText, tag]);
+        const plainBuffer = await crypto.subtle.decrypt(
+            {
+                name: "AES-GCM",
+                iv: nonce,
+                tagLength: TAG_SIZE * 8
+            },
+            key,
+            encryptedWithTag
+        );
+
+        return new Uint8Array(plainBuffer);
+    }
+
+    function App() {
+        const [selectedEntries, setSelectedEntries] = useState([]);
+        const [archives, setArchives] = useState([]);
+        const [status, setStatus] = useState("Ready");
+        const [busy, setBusy] = useState(false);
+        const folderInputRef = useRef(null);
+
+        async function loadArchives() {
+            const response = await apiFetch("/api/archives");
+            if (!response.ok) {
+                throw new Error("Failed to list archives.");
+            }
+            const items = await response.json();
+            setArchives(items);
+        }
+
+        useEffect(() => {
+            if (folderInputRef.current) {
+                folderInputRef.current.setAttribute("webkitdirectory", "");
+                folderInputRef.current.setAttribute("directory", "");
+            }
+
+            loadArchives().catch((error) => setStatus(error.message));
+        }, []);
+
+        function addSelection(fileList) {
+            const newEntries = createArchiveEntries(fileList);
+            if (newEntries.length === 0) {
+                return;
+            }
+
+            setSelectedEntries((currentEntries) => mergeEntries(currentEntries, newEntries));
+        }
+
+        function clearSelection() {
+            setSelectedEntries([]);
+
+            const fileInput = document.getElementById("fileInput");
+            if (fileInput) {
+                fileInput.value = "";
+            }
+
+            if (folderInputRef.current) {
+                folderInputRef.current.value = "";
+            }
+        }
+
+        async function upload() {
+            if (selectedEntries.length === 0) {
+                setStatus("Select one or more files or folders first.");
+                return;
+            }
+
+            const password = window.prompt("Enter password:");
+            if (password === null) {
+                setStatus("Upload canceled.");
+                return;
+            }
+
+            if (!password) {
+                setStatus("Password is required.");
+                return;
+            }
+
+            const confirmPassword = window.prompt("Re-enter password to confirm:");
+            if (confirmPassword !== password) {
+                setStatus("Passwords do not match. Upload canceled.");
+                return;
+            }
+
+            setBusy(true);
+
+            try {
+                setStatus("Packaging selected files and folders into a zip archive...");
+                const encryptedArchive = await createEncryptedArchive(selectedEntries, password);
+
+                const archiveName = `archive-${new Date().toISOString().replace(/[.:]/g, "-")}.enczip`;
+                const payload = new File([encryptedArchive], archiveName, { type: "application/octet-stream" });
+
+                const formData = new FormData();
+                formData.append("file", payload);
+
+                setStatus("Uploading encrypted archive to server...");
+                const response = await apiFetch("/api/archives/upload", {
+                    method: "POST",
+                    body: formData
+                });
+
+                if (!response.ok) {
+                    const errorPayload = await response.json().catch(() => ({}));
+                    throw new Error(errorPayload.error ?? "Upload failed.");
+                }
+
+                setStatus("Upload completed.");
+                await loadArchives();
+                clearSelection();
+            } catch (error) {
+                setStatus(error instanceof Error ? error.message : "Unexpected upload error.");
+            } finally {
+                setBusy(false);
+            }
+        }
+
+        async function downloadArchive(name) {
+            const password = window.prompt("Enter password to decrypt this archive:");
+            if (password === null) {
+                setStatus("Download canceled.");
+                return;
+            }
+
+            if (!password) {
+                setStatus("Password is required for decryption.");
+                return;
+            }
+
+            setBusy(true);
+
+            try {
+                const encoded = encodeURIComponent(name);
+                setStatus("Downloading archive...");
+                const response = await apiFetch(`/api/archives/${encoded}/download`);
+
+                if (!response.ok) {
+                    const errorPayload = await response.json().catch(() => ({}));
+                    throw new Error(errorPayload.error ?? "Download failed.");
+                }
+
+                const encryptedArchive = new Uint8Array(await response.arrayBuffer());
+
+                setStatus("Decrypting archive in browser...");
+                const zipBytes = await decryptArchive(encryptedArchive, password);
+                const zipName = name.toLowerCase().endsWith(".enczip")
+                    ? `${name.slice(0, -7)}.zip`
+                    : `${name}.zip`;
+
+                triggerDownload(new Blob([zipBytes], { type: "application/zip" }), zipName);
+                setStatus("Download completed.");
+            } catch {
+                setStatus("Download failed. Password may be incorrect or archive is invalid.");
+            } finally {
+                setBusy(false);
+            }
+        }
+
+        async function logout() {
+            setBusy(true);
+
+            try {
+                await apiFetch("/api/auth/logout", { method: "POST" });
+                window.location.replace("/login.html");
+            } catch (error) {
+                setStatus(error instanceof Error ? error.message : "Logout failed.");
+            } finally {
+                setBusy(false);
+            }
+        }
+
+        return (
+            <div className="app">
+                <h1>Archive Upload</h1>
+                <p className="sub">Files and folders are handled in the browser with a user password before upload. Passwords are never sent to the server.</p>
+                <div className="controls">
+                    <button className="secondary" onClick={logout} disabled={busy}>Logout</button>
+                </div>
+
+                <section className="panel">
+                    <h2>Upload</h2>
+                    <div className="controls">
+                        <label className="picker">
+                            Files
+                            <input
+                                id="fileInput"
+                                type="file"
+                                multiple
+                                onChange={(event) => addSelection(event.target.files)}
+                                disabled={busy}
+                            />
+                        </label>
+                        <label className="picker">
+                            Folder
+                            <input
+                                id="folderInput"
+                                ref={folderInputRef}
+                                type="file"
+                                multiple
+                                onChange={(event) => addSelection(event.target.files)}
+                                disabled={busy}
+                            />
+                        </label>
+                        <button onClick={upload} disabled={busy || selectedEntries.length === 0}>
+                            {busy ? "Working..." : "Upload Archive"}
+                        </button>
+                        <button className="secondary" onClick={clearSelection} disabled={busy || selectedEntries.length === 0}>
+                            Clear Selection
+                        </button>
+                    </div>
+
+                    {selectedEntries.length > 0 && (
+                        <ul className="files">
+                            {selectedEntries.map((entry) => (
+                                <li key={buildEntryKey(entry)}>{entry.archivePath} ({formatSize(entry.file.size)})</li>
+                            ))}
+                        </ul>
+                    )}
+
+                    <div className="status">{status}</div>
+                </section>
+
+                <section className="panel">
+                    <h2>Uploaded Archives</h2>
+                    <div className="controls">
+                        <button className="secondary" onClick={() => loadArchives().catch((error) => setStatus(error.message))} disabled={busy}>
+                            Refresh
+                        </button>
+                    </div>
+
+                    {archives.length === 0 ? (
+                        <div className="empty">No archives uploaded yet.</div>
+                    ) : (
+                        <table>
+                            <thead>
+                            <tr>
+                                <th>Archive</th>
+                                <th>Size</th>
+                                <th>Uploaded (UTC)</th>
+                                <th>Download</th>
+                            </tr>
+                            </thead>
+                            <tbody>
+                            {archives.map((archive) => (
+                                <tr key={archive.name}>
+                                    <td>{archive.name}</td>
+                                    <td>{formatSize(archive.size)}</td>
+                                    <td>{new Date(archive.uploadedAtUtc).toISOString()}</td>
+                                    <td>
+                                        <button onClick={() => downloadArchive(archive.name)} disabled={busy}>Download Zip</button>
+                                    </td>
+                                </tr>
+                            ))}
+                            </tbody>
+                        </table>
+                    )}
+                </section>
+            </div>
+        );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
