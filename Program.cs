@@ -24,6 +24,9 @@ builder.Services
         options.Cookie.Name = "PasswApp.Auth";
         options.SlidingExpiration = true;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+
     });
 builder.Services.AddAuthorization();
 
