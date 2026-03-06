@@ -24,6 +24,9 @@ builder.Services
         options.Cookie.Name = "PasswApp.Auth";
         options.SlidingExpiration = true;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+
     });
 builder.Services.AddAuthorization();
 
@@ -139,8 +142,7 @@ app.MapPost("/api/archives/upload", async (HttpRequest request, IOptions<Archive
         ? requestedName
         : Path.ChangeExtension(requestedName, ".enczip");
 
-    var targetName = BuildUniqueArchiveName(options.Value.StoragePath, normalizedName);
-    var targetPath = Path.Combine(options.Value.StoragePath, targetName);
+    var targetPath = Path.Combine(options.Value.StoragePath, normalizedName);
 
     await using (var output = File.Create(targetPath))
     {
@@ -150,7 +152,7 @@ app.MapPost("/api/archives/upload", async (HttpRequest request, IOptions<Archive
     var storedFile = new FileInfo(targetPath);
     return Results.Ok(new
     {
-        name = targetName,
+        name = normalizedName,
         size = storedFile.Length,
         uploadedAtUtc = storedFile.LastWriteTimeUtc
     });
@@ -195,6 +197,26 @@ app.MapGet("/api/archives/{archiveName}/download", (string archiveName, IOptions
     return Results.File(archivePath, "application/octet-stream", safeArchiveName, enableRangeProcessing: true);
 })
 .WithName("DownloadArchive")
+.RequireAuthorization();
+
+app.MapDelete("/api/archives/{archiveName}", (string archiveName, IOptions<ArchiveStorageOptions> options) =>
+{
+    var safeArchiveName = Path.GetFileName(archiveName);
+    if (!string.Equals(safeArchiveName, archiveName, StringComparison.Ordinal))
+    {
+        return Results.BadRequest(new { error = "Invalid archive name." });
+    }
+
+    var archivePath = Path.Combine(options.Value.StoragePath, safeArchiveName);
+    if (!File.Exists(archivePath))
+    {
+        return Results.NotFound(new { error = "Archive was not found." });
+    }
+
+    File.Delete(archivePath);
+    return Results.Ok(new { name = safeArchiveName });
+})
+.WithName("DeleteArchive")
 .RequireAuthorization();
 
 app.MapFallbackToFile("index.html");

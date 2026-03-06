@@ -1,12 +1,13 @@
 # PasswApp
 
-ASP.NET Core application with a React frontend that:
-- accepts multiple files and whole folders,
-- packages them into a single ZIP in the browser,
-- encrypts that ZIP in the browser using a user-provided password,
-- uploads only encrypted `.enczip` archives to the server,
-- lists stored archives,
-- downloads encrypted archives and decrypts them in the browser back to `.zip` using a user-provided password.
+ASP.NET Core application with a React frontend that behaves like an encrypted notes app:
+- users edit note text directly in the browser,
+- each saved archive must contain a required `note.txt`,
+- users can attach additional files or whole folders to each note archive,
+- the full zip payload is encrypted in the browser before upload,
+- archives are decrypted in the browser when opened.
+
+No plaintext note content or encryption password is sent to the backend.
 
 ## Run
 
@@ -18,7 +19,7 @@ Open the app URL shown in the terminal (typically `https://localhost:5001` in de
 
 ## Login Protection
 
-- Application access now requires login.
+- Application access requires login.
 - Default credentials are `admin` / `admin`.
 - Credentials are configurable in `appsettings.json` under:
   - `Authentication:Username`
@@ -29,12 +30,21 @@ Open the app URL shown in the terminal (typically `https://localhost:5001` in de
 Configured in `appsettings.json`:
 - `ArchiveStorage:StoragePath` -> fixed server folder (`C:\\PasswUploadedArchives`)
 
-## Password Handling
+## Notes Workflow
 
-- Upload flow prompts the user for a password and encrypts in-browser.
-- Download flow prompts for a password and decrypts in-browser.
-- Password is never sent to any backend endpoint.
-- If the wrong password is entered for download, decryption fails in the browser.
+- Use **Master Password** once and optionally save it in browser local storage.
+- Optionally provide a per-note password override for open/save operations.
+- Open an archive to decrypt it in-browser and load:
+  - `note.txt` into the note editor
+  - all other zip entries as attachments
+- Edit note text, add/remove attachments, and save a new encrypted `.enczip`.
+- You can export the currently opened note as a decrypted `.zip`.
+
+## Archive Format Requirement
+
+- A valid note archive must contain `note.txt` at the zip root.
+- Archives that decrypt successfully but do not contain `note.txt` are treated as invalid.
+- Backward compatibility with older archive formats is intentionally not provided.
 
 ## API
 
