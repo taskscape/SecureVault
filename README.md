@@ -24,21 +24,77 @@ Open the app URL shown in the terminal (typically `https://localhost:5001` in de
 - Credentials are configurable in `appsettings.json` under:
   - `Authentication:Username`
   - `Authentication:Password`
+- Session expires after 8 hours (sliding expiration).
+- Cookie-based authentication (`PasswApp.Auth`, `HttpOnly`, `Secure`, `SameSite=Lax`).
 
 ## Storage Location
 
 Configured in `appsettings.json`:
 - `ArchiveStorage:StoragePath` -> fixed server folder (`C:\\PasswUploadedArchives`)
 
-## Notes Workflow
+## Features
+
+### Notes Workflow
 
 - Use **Master Password** once and optionally save it in browser local storage.
 - Optionally provide a per-note password override for open/save operations.
 - Open an archive to decrypt it in-browser and load:
   - `note.txt` into the note editor
   - all other zip entries as attachments
-- Edit note text, add/remove attachments, and save a new encrypted `.enczip`.
+- Edit note text, add/remove attachments, and save an encrypted `.enczip`.
+- Saving an existing note overwrites the archive in place (no duplicate copies).
 - You can export the currently opened note as a decrypted `.zip`.
+
+### Auto-Save on Navigation
+
+- Switching between notes or creating a new note automatically saves the current note first.
+- If auto-save fails (e.g. no password set), the navigation is cancelled and an error is shown.
+- The user is never silently left with unsaved changes when switching context.
+
+### Settings Page
+
+- Master password management lives on a dedicated Settings page (accessed from sidebar footer).
+- Opening Settings auto-saves the current note first; if saving fails, Settings is blocked.
+- Settings page includes:
+  - Master password input
+  - "Remember in browser" checkbox (persists across page reloads via `localStorage`)
+  - "Save to Browser" button (immediately writes to `localStorage`)
+  - "Forget Stored" button (removes master password from `localStorage`)
+
+### Password Model
+
+- Either a master password or a per-note password is required to save/open notes.
+- Note password overrides the master password when set.
+- Creating a new note clears the note password field.
+- If no password is available, save/open/switch operations are blocked with a descriptive error.
+
+### Attachments
+
+- Add individual files or entire folders as attachments to a note.
+- Folder contents are zipped into a single `.zip` attachment preserving relative paths.
+- Attachments are stored inside the encrypted archive alongside `note.txt`.
+- Individual attachments can be downloaded or removed.
+- Attachment badge count shown on the toolbar button.
+
+### Archive Management
+
+- Sidebar lists all stored archives sorted by last modified date (newest first).
+- Each archive shows file size and upload timestamp.
+- Archives can be downloaded in encrypted form (`.enczip`) directly from the sidebar.
+- Archives can be deleted with a confirmation prompt.
+- Archive list can be manually refreshed.
+
+### Responsive Layout
+
+- Collapsible sidebar for mobile viewports (auto-collapses at 768px width).
+- Sidebar backdrop overlay on mobile when open.
+- Mobile-friendly toolbar with hamburger menu toggle.
+
+### Error Handling
+
+- Red status bar for errors, normal status bar for success messages.
+- Descriptive error messages for common failures (no password, decryption failure, invalid archive format, network errors).
+- Archives that fail validation (missing `note.txt`) are flagged inline in the sidebar.
 
 ## Archive Format Requirement
 
@@ -51,9 +107,10 @@ Configured in `appsettings.json`:
 - `POST /api/auth/login` (JSON body: `username`, `password`) starts authenticated session.
 - `POST /api/auth/logout` ends authenticated session.
 - `GET /api/auth/status` returns current authentication status.
-- `POST /api/archives/upload` (multipart/form-data, field: `file`) stores encrypted file as-is.
+- `POST /api/archives/upload` (multipart/form-data, field: `file`) stores encrypted file as-is. Overwrites if a file with the same name exists.
 - `GET /api/archives` lists stored `.enczip` archives.
 - `GET /api/archives/{archiveName}/download` returns encrypted `.enczip` bytes.
+- `DELETE /api/archives/{archiveName}` deletes an archive permanently.
 
 ## Encryption Format
 
@@ -65,5 +122,25 @@ Uploaded encrypted file format:
 - ciphertext: remaining bytes
 
 Algorithm:
-- PBKDF2-SHA256 (210000 iterations) -> 256-bit key
-- AES-GCM
+- PBKDF2-SHA256 (210,000 iterations) -> 256-bit key
+- AES-256-GCM
+
+## Considerations
+
+- **Single-user design** -- the app is designed for a single user with one set of login credentials. There is no multi-user or role-based access control.
+- **No server-side encryption** -- the backend stores encrypted blobs as opaque files. It has no knowledge of note contents or encryption keys. A compromised server yields only ciphertext.
+- **Password stored in localStorage** -- the "Remember in browser" feature stores the master password in plaintext in `localStorage`. Anyone with access to the browser or its dev tools can read it.
+- **No password recovery** -- if the master or note password is lost, the corresponding archives cannot be decrypted. There is no recovery mechanism.
+- **Upload size limit** -- the server allows uploads up to 1 GB (`MultipartBodyLengthLimit`).
+- **No CSRF protection** -- anti-forgery is disabled on mutating endpoints (`DisableAntiforgery()`). The app relies on `SameSite=Lax` cookies for CSRF mitigation.
+
+## Limitations
+
+- **No search** -- there is no way to search note contents or archive names from the UI.
+- **No note versioning** -- saving overwrites the previous version with no history or undo.
+- **No multi-device sync** -- notes are stored on a single server filesystem with no replication or sync protocol.
+- **No password strength validation** -- any non-empty string is accepted as a password.
+- **Plaintext note editor** -- the editor is a plain `<textarea>` with no rich text, markdown preview, or syntax highlighting.
+- **No offline support** -- the app requires a network connection to the backend for all operations (list, open, save, delete).
+- **Single-file frontend** -- the entire React UI is in `wwwroot/index.html` with no build step, bundling, or component splitting.
+- **Client-only encryption** -- encryption relies entirely on the Web Crypto API in the user's browser. There is no server-side validation that uploaded data is actually encrypted.
