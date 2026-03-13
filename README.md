@@ -125,6 +125,14 @@ Algorithm:
 - PBKDF2-SHA256 (210,000 iterations) -> 256-bit key
 - AES-256-GCM
 
+
+## Security Headers
+
+- **Content-Security-Policy (CSP)**: Exfiltration of data is mitigated by strict `connect-src` policies, preventing injected scripts from data to unauthorized third-party domains.
+- **X-Frame-Options (`DENY`)**: Completely protects the application against clickjacking by refusing to render the application within an iframe on another site.
+- **X-Content-Type-Options (`nosniff`)**: Prevents MIME-type sniffing attacks.
+- **Referrer-Policy**: Ensures safe handling of referrer information.
+
 ## Considerations
 
 - **Single-user design** -- the app is designed for a single user with one set of login credentials. There is no multi-user or role-based access control.
