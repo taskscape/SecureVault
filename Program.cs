@@ -357,6 +357,10 @@ static string BuildUniqueArchiveName(string storagePath, string fileName)
 static bool IsAnonymousPath(PathString requestPath)
 {
     return requestPath.StartsWithSegments("/login.html", StringComparison.OrdinalIgnoreCase) ||
+           requestPath.StartsWithSegments("/css", StringComparison.OrdinalIgnoreCase) ||
+           requestPath.StartsWithSegments("/js", StringComparison.OrdinalIgnoreCase) ||
+           requestPath.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase) ||
+           requestPath.StartsWithSegments("/favicon.ico", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/status", StringComparison.OrdinalIgnoreCase);
 }
