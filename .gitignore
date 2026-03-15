@@ -1,6 +1,7 @@
 ﻿.vs
 bin
 obj
+*.user
 .claude
 PasMan.csproj.user
 Properties/PublishProfiles/FolderProfile.pubxml.user
