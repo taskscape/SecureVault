@@ -44,7 +44,7 @@ public sealed class AuthAuditWriter
             }
 
             await using var stream = new FileStream(_options.AuditLogPath, FileMode.Append, FileAccess.Write, FileShare.Read, 4096, useAsync: true);
-            await using var writer = new StreamWriter(stream);
+            using var writer = new StreamWriter(stream);
             var payload = JsonSerializer.Serialize(entry, SerializerOptions);
             await writer.WriteLineAsync(payload);
             await writer.FlushAsync();
@@ -76,9 +76,9 @@ public sealed class AuthAuditWriter
 
         {
             await using var sourceStream = new FileStream(_options.AuditLogPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, useAsync: true);
-            await using var reader = new StreamReader(sourceStream);
+            using var reader = new StreamReader(sourceStream);
             await using var targetStream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
-            await using var writer = new StreamWriter(targetStream);
+            using var writer = new StreamWriter(targetStream);
 
             while (!reader.EndOfStream)
             {
