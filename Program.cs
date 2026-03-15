@@ -49,6 +49,10 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+else
+{
+    app.UseHsts();
+}
 
 app.UseHttpsRedirection();
 app.UseAuthentication();
@@ -61,6 +65,22 @@ app.Use((context, next) =>
     context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
     context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
     return next();
+});
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        if (ShouldDisableCaching(context))
+        {
+            context.Response.Headers["Cache-Control"] = "no-store, no-cache, max-age=0";
+            context.Response.Headers["Pragma"] = "no-cache";
+            context.Response.Headers["Expires"] = "0";
+        }
+
+        return Task.CompletedTask;
+    });
+
+    await next();
 });
 app.Use(async (context, next) =>
 {
@@ -339,6 +359,32 @@ static bool IsAnonymousPath(PathString requestPath)
     return requestPath.StartsWithSegments("/login.html", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/status", StringComparison.OrdinalIgnoreCase);
+}
+
+static bool ShouldDisableCaching(HttpContext httpContext)
+{
+    var requestPath = httpContext.Request.Path;
+    if (requestPath.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+    {
+        return true;
+    }
+
+    if (httpContext.User.Identity?.IsAuthenticated != true)
+    {
+        return false;
+    }
+
+    return IsHtmlResponse(httpContext.Response.ContentType);
+}
+
+static bool IsHtmlResponse(string? contentType)
+{
+    if (string.IsNullOrWhiteSpace(contentType))
+    {
+        return false;
+    }
+
+    return contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase);
 }
 
 static bool IsStateChangingApiRequest(HttpRequest request)
