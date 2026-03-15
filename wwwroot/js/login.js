@@ -19,7 +19,8 @@ async function checkExistingSession() {
         });
 
         if (!response.ok) {
-            throw new Error("Invalid username or password.");
+            const payload = await response.json().catch(() => null);
+            throw new Error(payload?.error ?? "Invalid username or password.");
         }
     }
 

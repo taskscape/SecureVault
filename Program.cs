@@ -1,19 +1,24 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 using PasswApp.Models;
+using PasswApp.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
 builder.Services.Configure<ArchiveStorageOptions>(builder.Configuration.GetSection("ArchiveStorage"));
 builder.Services.Configure<AppLoginOptions>(builder.Configuration.GetSection("Authentication"));
+builder.Services.Configure<AuthProtectionOptions>(builder.Configuration.GetSection("AuthSecurity"));
 builder.Services.Configure<FormOptions>(options =>
 {
     options.MultipartBodyLengthLimit = 1024L * 1024L * 1024L;
 });
+builder.Services.AddSingleton<AuthProtectionService>();
+builder.Services.AddSingleton<AuthAuditWriter>();
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -77,12 +82,67 @@ app.Use(async (context, next) =>
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext httpContext, IOptions<AppLoginOptions> options) =>
+app.MapPost("/api/auth/login", async (
+    LoginRequest request,
+    HttpContext httpContext,
+    IOptions<AppLoginOptions> options,
+    AuthProtectionService authProtectionService,
+    AuthAuditWriter authAuditWriter) =>
 {
-    if (!string.Equals(request.Username, options.Value.Username, StringComparison.Ordinal) ||
-        !string.Equals(request.Password, options.Value.Password, StringComparison.Ordinal))
+    var nowUtc = DateTimeOffset.UtcNow;
+    var clientIp = ResolveClientIp(httpContext);
+    var clientKey = clientIp;
+    var username = (request.Username ?? string.Empty).Trim();
+    var requestPath = httpContext.Request.Path.Value ?? "/api/auth/login";
+    var userAgent = httpContext.Request.Headers.UserAgent.ToString();
+
+    var rateLimitDecision = authProtectionService.RegisterLoginAttempt(clientKey, nowUtc);
+    if (!rateLimitDecision.IsAllowed)
     {
-        return Results.Unauthorized();
+        var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(rateLimitDecision.RetryAfter.TotalSeconds));
+        httpContext.Response.Headers["Retry-After"] = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+
+        await authAuditWriter.WriteAsync(new AuthAuditEntry(
+            nowUtc,
+            "login",
+            "rate_limited",
+            username,
+            clientIp,
+            requestPath,
+            userAgent,
+            $"Retry after {retryAfterSeconds} second(s)."));
+
+        return Results.Json(
+            new { error = "Too many login attempts. Try again later." },
+            statusCode: StatusCodes.Status429TooManyRequests);
+    }
+
+    var credentialsMatch =
+        string.Equals(username, options.Value.Username, StringComparison.Ordinal) &&
+        string.Equals(request.Password, options.Value.Password, StringComparison.Ordinal);
+
+    if (!credentialsMatch)
+    {
+        var delay = authProtectionService.RegisterFailedLogin(clientKey, nowUtc);
+
+        await authAuditWriter.WriteAsync(new AuthAuditEntry(
+            nowUtc,
+            "login",
+            "failed",
+            username,
+            clientIp,
+            requestPath,
+            userAgent,
+            $"Invalid credentials. Response delayed by {delay.TotalMilliseconds:F0} ms."));
+
+        if (delay > TimeSpan.Zero)
+        {
+            await Task.Delay(delay);
+        }
+
+        return Results.Json(
+            new { error = "Invalid username or password." },
+            statusCode: StatusCodes.Status401Unauthorized);
     }
 
     var claims = new List<Claim>
@@ -103,13 +163,34 @@ app.MapPost("/api/auth/login", async (LoginRequest request, HttpContext httpCont
             ExpiresUtc = DateTimeOffset.UtcNow.AddHours(8)
         });
 
+    authProtectionService.RegisterSuccessfulLogin(clientKey);
+    await authAuditWriter.WriteAsync(new AuthAuditEntry(
+        DateTimeOffset.UtcNow,
+        "login",
+        "succeeded",
+        options.Value.Username,
+        clientIp,
+        requestPath,
+        userAgent,
+        "Authentication cookie issued."));
+
     return Results.Ok(new { username = options.Value.Username });
 })
 .WithName("Login")
 .DisableAntiforgery();
 
-app.MapPost("/api/auth/logout", async (HttpContext httpContext) =>
+app.MapPost("/api/auth/logout", async (HttpContext httpContext, AuthAuditWriter authAuditWriter) =>
 {
+    await authAuditWriter.WriteAsync(new AuthAuditEntry(
+        DateTimeOffset.UtcNow,
+        "logout",
+        "succeeded",
+        httpContext.User.Identity?.Name ?? string.Empty,
+        ResolveClientIp(httpContext),
+        httpContext.Request.Path.Value ?? "/api/auth/logout",
+        httpContext.Request.Headers.UserAgent.ToString(),
+        "Authentication cookie cleared."));
+
     await httpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
     return Results.Ok();
 })
@@ -249,6 +330,19 @@ static bool IsAnonymousPath(PathString requestPath)
     return requestPath.StartsWithSegments("/login.html", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/status", StringComparison.OrdinalIgnoreCase);
+}
+
+static string ResolveClientIp(HttpContext httpContext)
+{
+    var remoteIp = httpContext.Connection.RemoteIpAddress;
+    if (remoteIp is null)
+    {
+        return "unknown";
+    }
+
+    return remoteIp.IsIPv4MappedToIPv6
+        ? remoteIp.MapToIPv4().ToString()
+        : remoteIp.ToString();
 }
 
 public sealed record LoginRequest(string Username, string Password);
