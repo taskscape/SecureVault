@@ -5,3 +5,4 @@ obj
 .claude
 PasMan.csproj.user
 Properties/PublishProfiles/FolderProfile.pubxml.user
+.dotnet/.dotnet

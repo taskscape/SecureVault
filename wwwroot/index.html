@@ -786,7 +786,6 @@
     const PBKDF2_ITERATIONS = 210000;
     const REQUIRED_NOTE_FILE = "note.txt";
     const MASTER_PASSWORD_KEY = "passwapp.masterPassword";
-    const MASTER_PASSWORD_REMEMBER_KEY = "passwapp.masterPassword.remember";
 
     /* ---- ICONS ---- */
 
@@ -1095,8 +1094,7 @@
 
     function App() {
         const [masterPassword, setMasterPassword] = useState("");
-        const [rememberMasterPassword, setRememberMasterPassword] = useState(false);
-        const [notePassword, setNotePassword] = useState("");
+        const [settingsMasterPassword, setSettingsMasterPassword] = useState("");
         const [noteArchiveName, setNoteArchiveName] = useState(buildDefaultArchiveName());
         const [noteText, setNoteText] = useState("");
         const [attachments, setAttachments] = useState([]);
@@ -1109,7 +1107,6 @@
 
         /* UI-only state */
         const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth > 768);
-        const [showPasswordPanel, setShowPasswordPanel] = useState(false);
         const [showAttachments, setShowAttachments] = useState(false);
         const [showSettings, setShowSettings] = useState(false);
         const [statusError, setStatusError] = useState(false);
@@ -1123,11 +1120,13 @@
                 folderInputRef.current.setAttribute("directory", "");
             }
 
-            const shouldRemember = localStorage.getItem(MASTER_PASSWORD_REMEMBER_KEY) === "1";
-            setRememberMasterPassword(shouldRemember);
-
-            if (shouldRemember) {
-                setMasterPassword(localStorage.getItem(MASTER_PASSWORD_KEY) ?? "");
+            const storedMasterPassword = (localStorage.getItem(MASTER_PASSWORD_KEY) ?? "").trim();
+            if (storedMasterPassword) {
+                setMasterPassword(storedMasterPassword);
+                setSettingsMasterPassword(storedMasterPassword);
+            } else {
+                setShowSettings(true);
+                setErrorStatus("Master password required. Open Settings and save one before opening or saving notes.");
             }
 
             loadArchives().catch((error) => {
@@ -1135,30 +1134,30 @@
             });
         }, []);
 
-        function persistMasterPassword() {
-            if (!masterPassword) {
-                setStatus("Enter a master password first.");
-                return;
+        function applyMasterPassword(nextPassword) {
+            const resolved = String(nextPassword ?? "").trim();
+            if (!resolved) {
+                throw new Error("Master password is required.");
             }
 
-            localStorage.setItem(MASTER_PASSWORD_KEY, masterPassword);
-            localStorage.setItem(MASTER_PASSWORD_REMEMBER_KEY, "1");
-            setRememberMasterPassword(true);
-            setStatus("Master password saved in local storage.");
+            localStorage.setItem(MASTER_PASSWORD_KEY, resolved);
+            setMasterPassword(resolved);
+            setSettingsMasterPassword(resolved);
+            return resolved;
         }
 
         function forgetMasterPassword() {
             localStorage.removeItem(MASTER_PASSWORD_KEY);
-            localStorage.removeItem(MASTER_PASSWORD_REMEMBER_KEY);
-            setRememberMasterPassword(false);
             setMasterPassword("");
-            setStatus("Master password removed from local storage.");
+            setSettingsMasterPassword("");
+            setShowSettings(true);
+            setErrorStatus("Stored master password deleted. Enter and save a new password to continue.");
         }
 
-        function resolvePasswordOrThrow() {
-            const resolved = (notePassword || masterPassword || "").trim();
+        function resolveMasterPasswordOrThrow(password = masterPassword) {
+            const resolved = String(password ?? "").trim();
             if (!resolved) {
-                throw new Error("Enter either a note password or a master password.");
+                throw new Error("Master password is required. Open Settings to set it.");
             }
 
             return resolved;
@@ -1185,54 +1184,29 @@
         }
 
         async function openSettings() {
-            if (noteModified) {
+            if (noteModified && masterPassword.trim()) {
                 setBusy(true);
                 const saved = await autoSaveIfModified();
                 setBusy(false);
                 if (!saved) return;
             }
+
+            setSettingsMasterPassword(masterPassword);
             setShowSettings(true);
         }
 
         async function autoSaveIfModified() {
             if (!noteModified) return true;
 
-            const hasPassword = (notePassword || masterPassword || "").trim().length > 0;
-            if (!hasPassword) {
-                setErrorStatus("Cannot proceed: set a master password in Settings or enter a note password to save the current note first.");
+            if (!masterPassword.trim()) {
+                setErrorStatus("Cannot auto-save without a master password. Open Settings and save one first.");
                 return false;
             }
 
             setStatusError(false);
 
             try {
-                const password = resolvePasswordOrThrow();
-
-                if (rememberMasterPassword && masterPassword) {
-                    localStorage.setItem(MASTER_PASSWORD_KEY, masterPassword);
-                    localStorage.setItem(MASTER_PASSWORD_REMEMBER_KEY, "1");
-                }
-
-                setStatus("Auto-saving current note...");
-                const zipBytes = await buildNoteZipBytes();
-                const encryptedArchive = await createEncryptedArchive(zipBytes, password);
-
-                const archiveName = sanitizeArchiveName(noteArchiveName);
-                const payload = new File([encryptedArchive], archiveName, { type: "application/octet-stream" });
-                const formData = new FormData();
-                formData.append("file", payload);
-
-                const response = await apiFetch("/api/archives/upload", {
-                    method: "POST",
-                    body: formData
-                });
-
-                if (!response.ok) {
-                    const errorPayload = await response.json().catch(() => ({}));
-                    throw new Error(errorPayload.error ?? "Auto-save failed.");
-                }
-
-                await response.json();
+                await uploadCurrentArchive(masterPassword, "Auto-saving current note...");
                 await loadArchives();
                 return true;
             } catch (error) {
@@ -1253,7 +1227,6 @@
             setAttachments([]);
             setNoteArchiveName(buildDefaultArchiveName());
             setActiveArchiveName("");
-            setNotePassword("");
             setShowAttachments(false);
             setNoteModified(false);
             clearAttachmentPickers();
@@ -1379,9 +1352,106 @@
             });
         }
 
+        async function uploadCurrentArchive(password, statusMessage) {
+            const resolvedPassword = resolveMasterPasswordOrThrow(password);
+
+            setStatus(statusMessage);
+            const zipBytes = await buildNoteZipBytes();
+            const encryptedArchive = await createEncryptedArchive(zipBytes, resolvedPassword);
+
+            const archiveName = sanitizeArchiveName(noteArchiveName);
+            const payload = new File([encryptedArchive], archiveName, { type: "application/octet-stream" });
+            const formData = new FormData();
+            formData.append("file", payload);
+
+            setStatus("Uploading encrypted archive...");
+            const response = await apiFetch("/api/archives/upload", {
+                method: "POST",
+                body: formData
+            });
+
+            if (!response.ok) {
+                const errorPayload = await response.json().catch(() => ({}));
+                throw new Error(errorPayload.error ?? "Upload failed.");
+            }
+
+            const savedArchive = await response.json();
+            setNoteArchiveName(savedArchive.name);
+            setActiveArchiveName(savedArchive.name);
+            setNoteModified(false);
+            return savedArchive;
+        }
+
+        async function loadArchiveIntoEditor(archiveName, password) {
+            const resolvedPassword = resolveMasterPasswordOrThrow(password);
+            const encodedName = encodeURIComponent(archiveName);
+
+            setStatus("Downloading encrypted archive...");
+            const response = await apiFetch(`/api/archives/${encodedName}/download`);
+            if (!response.ok) {
+                const errorPayload = await response.json().catch(() => ({}));
+                throw new Error(errorPayload.error ?? "Download failed.");
+            }
+
+            const encryptedBytes = new Uint8Array(await response.arrayBuffer());
+            let zipBytes;
+
+            try {
+                setStatus("Decrypting archive in browser...");
+                zipBytes = await decryptArchive(encryptedBytes, resolvedPassword);
+            } catch {
+                throw new Error("Decryption failed. Password may be incorrect.");
+            }
+
+            const zip = await JSZip.loadAsync(zipBytes);
+            const noteFile = zip.file(REQUIRED_NOTE_FILE);
+
+            if (!noteFile) {
+                setInvalidArchives((current) => ({
+                    ...current,
+                    [archiveName]: `Missing required ${REQUIRED_NOTE_FILE}`
+                }));
+                throw new Error(`Archive format is invalid. Required ${REQUIRED_NOTE_FILE} is missing.`);
+            }
+
+            const noteValue = await noteFile.async("string");
+            const loadedAttachments = [];
+            const zipEntries = Object.keys(zip.files).sort();
+
+            for (const zipPath of zipEntries) {
+                const zipEntry = zip.files[zipPath];
+                if (!zipEntry || zipEntry.dir) {
+                    continue;
+                }
+
+                const normalizedPath = normalizeArchivePath(zipPath);
+                if (!normalizedPath || normalizedPath.toLowerCase() === REQUIRED_NOTE_FILE) {
+                    continue;
+                }
+
+                const bytes = await zipEntry.async("uint8array");
+                loadedAttachments.push(createAttachmentFromBytes(normalizedPath, bytes));
+            }
+
+            setNoteText(noteValue);
+            setAttachments(loadedAttachments.sort((left, right) => left.archivePath.localeCompare(right.archivePath)));
+            setNoteArchiveName(archiveName);
+            setActiveArchiveName(archiveName);
+            setShowAttachments(loadedAttachments.length > 0);
+
+            setInvalidArchives((current) => {
+                const next = { ...current };
+                delete next[archiveName];
+                return next;
+            });
+
+            clearAttachmentPickers();
+            setNoteModified(false);
+        }
+
         async function saveNoteArchive() {
-            if (!(notePassword || masterPassword || "").trim()) {
-                setErrorStatus("No password set. Set a master password in Settings or enter a note password.");
+            if (!masterPassword.trim()) {
+                setErrorStatus("Master password is required. Open Settings to set it.");
                 return;
             }
 
@@ -1389,37 +1459,7 @@
             setStatusError(false);
 
             try {
-                const password = resolvePasswordOrThrow();
-
-                if (rememberMasterPassword && masterPassword) {
-                    localStorage.setItem(MASTER_PASSWORD_KEY, masterPassword);
-                    localStorage.setItem(MASTER_PASSWORD_REMEMBER_KEY, "1");
-                }
-
-                setStatus("Packaging note and attachments...");
-                const zipBytes = await buildNoteZipBytes();
-                const encryptedArchive = await createEncryptedArchive(zipBytes, password);
-
-                const archiveName = sanitizeArchiveName(noteArchiveName);
-                const payload = new File([encryptedArchive], archiveName, { type: "application/octet-stream" });
-                const formData = new FormData();
-                formData.append("file", payload);
-
-                setStatus("Uploading encrypted archive...");
-                const response = await apiFetch("/api/archives/upload", {
-                    method: "POST",
-                    body: formData
-                });
-
-                if (!response.ok) {
-                    const errorPayload = await response.json().catch(() => ({}));
-                    throw new Error(errorPayload.error ?? "Upload failed.");
-                }
-
-                const savedArchive = await response.json();
-                setNoteArchiveName(savedArchive.name);
-                setActiveArchiveName(savedArchive.name);
-                setNoteModified(false);
+                const savedArchive = await uploadCurrentArchive(masterPassword, "Packaging note and attachments...");
                 setOkStatus(`Saved encrypted note archive '${savedArchive.name}'.`);
                 await loadArchives();
             } catch (error) {
@@ -1434,8 +1474,8 @@
                 setSidebarOpen(false);
             }
 
-            if (!(notePassword || masterPassword || "").trim()) {
-                setErrorStatus("No password set. Set a master password in Settings or enter a note password.");
+            if (!masterPassword.trim()) {
+                setErrorStatus("Master password is required. Open Settings to set it.");
                 return;
             }
 
@@ -1448,78 +1488,46 @@
             }
 
             try {
-                const password = resolvePasswordOrThrow();
-
-                if (rememberMasterPassword && masterPassword) {
-                    localStorage.setItem(MASTER_PASSWORD_KEY, masterPassword);
-                    localStorage.setItem(MASTER_PASSWORD_REMEMBER_KEY, "1");
-                }
-
-                const encodedName = encodeURIComponent(archiveName);
-                setStatus("Downloading encrypted archive...");
-                const response = await apiFetch(`/api/archives/${encodedName}/download`);
-                if (!response.ok) {
-                    const errorPayload = await response.json().catch(() => ({}));
-                    throw new Error(errorPayload.error ?? "Download failed.");
-                }
-
-                const encryptedBytes = new Uint8Array(await response.arrayBuffer());
-                let zipBytes;
-
-                try {
-                    setStatus("Decrypting archive in browser...");
-                    zipBytes = await decryptArchive(encryptedBytes, password);
-                } catch {
-                    throw new Error("Decryption failed. Password may be incorrect.");
-                }
-
-                const zip = await JSZip.loadAsync(zipBytes);
-                const noteFile = zip.file(REQUIRED_NOTE_FILE);
-
-                if (!noteFile) {
-                    setInvalidArchives((current) => ({
-                        ...current,
-                        [archiveName]: `Missing required ${REQUIRED_NOTE_FILE}`
-                    }));
-                    throw new Error(`Archive format is invalid. Required ${REQUIRED_NOTE_FILE} is missing.`);
-                }
-
-                const noteValue = await noteFile.async("string");
-                const loadedAttachments = [];
-                const zipEntries = Object.keys(zip.files).sort();
-
-                for (const zipPath of zipEntries) {
-                    const zipEntry = zip.files[zipPath];
-                    if (!zipEntry || zipEntry.dir) {
-                        continue;
-                    }
-
-                    const normalizedPath = normalizeArchivePath(zipPath);
-                    if (!normalizedPath || normalizedPath.toLowerCase() === REQUIRED_NOTE_FILE) {
-                        continue;
-                    }
-
-                    const bytes = await zipEntry.async("uint8array");
-                    loadedAttachments.push(createAttachmentFromBytes(normalizedPath, bytes));
-                }
-
-                setNoteText(noteValue);
-                setAttachments(loadedAttachments.sort((left, right) => left.archivePath.localeCompare(right.archivePath)));
-                setNoteArchiveName(archiveName);
-                setActiveArchiveName(archiveName);
-                setShowAttachments(loadedAttachments.length > 0);
-
-                setInvalidArchives((current) => {
-                    const next = { ...current };
-                    delete next[archiveName];
-                    return next;
-                });
-
-                clearAttachmentPickers();
-                setNoteModified(false);
+                await loadArchiveIntoEditor(archiveName, masterPassword);
                 setOkStatus(`Opened '${archiveName}'.`);
             } catch (error) {
                 setErrorStatus(error instanceof Error ? error.message : "Failed to open archive.");
+            } finally {
+                setBusy(false);
+            }
+        }
+
+        async function saveSettingsPassword(closeAfterSave) {
+            setBusy(true);
+            setStatusError(false);
+
+            try {
+                const previousPassword = masterPassword;
+                const nextPassword = applyMasterPassword(settingsMasterPassword);
+                const passwordChanged = nextPassword !== previousPassword;
+                let reloadedArchiveName = activeArchiveName;
+
+                if (activeArchiveName) {
+                    if (passwordChanged) {
+                        const savedArchive = await uploadCurrentArchive(nextPassword, "Re-encrypting current note with the updated master password...");
+                        await loadArchives();
+                        reloadedArchiveName = savedArchive.name;
+                    }
+
+                    await loadArchiveIntoEditor(reloadedArchiveName, nextPassword);
+                }
+
+                if (closeAfterSave) {
+                    setShowSettings(false);
+                }
+
+                if (reloadedArchiveName) {
+                    setOkStatus(`Master password saved. Reloaded '${reloadedArchiveName}'.`);
+                } else {
+                    setOkStatus("Master password saved in browser.");
+                }
+            } catch (error) {
+                setErrorStatus(error instanceof Error ? error.message : "Failed to save master password.");
             } finally {
                 setBusy(false);
             }
@@ -1717,8 +1725,8 @@
                     <div className="settings-page">
                         <div className="settings-container">
                             <div className="settings-header">
-                                <button className="btn-back" onClick={() => setShowSettings(false)}>
-                                    <IconArrowLeft /> Back to Notes
+                                <button className="btn-back" onClick={() => saveSettingsPassword(true)} disabled={busy}>
+                                    <IconArrowLeft /> Save and Return
                                 </button>
                                 <h2>Settings</h2>
                             </div>
@@ -1729,33 +1737,20 @@
                                     <label>Master Password</label>
                                     <input
                                         type="password"
-                                        value={masterPassword}
-                                        onChange={(e) => setMasterPassword(e.target.value)}
-                                        placeholder="Used across all archives"
+                                        value={settingsMasterPassword}
+                                        onChange={(e) => setSettingsMasterPassword(e.target.value)}
+                                        disabled={busy}
+                                        autoComplete="new-password"
+                                        placeholder="Required for all note archives"
                                     />
                                 </div>
                                 <div className="settings-actions">
-                                    <label>
-                                        <input
-                                            type="checkbox"
-                                            checked={rememberMasterPassword}
-                                            onChange={(e) => {
-                                                const shouldRemember = e.target.checked;
-                                                setRememberMasterPassword(shouldRemember);
-                                                if (!shouldRemember) {
-                                                    localStorage.removeItem(MASTER_PASSWORD_KEY);
-                                                    localStorage.removeItem(MASTER_PASSWORD_REMEMBER_KEY);
-                                                }
-                                            }}
-                                        />
-                                        Remember in browser
-                                    </label>
-                                    <button className="btn-sm" onClick={persistMasterPassword}>Save to Browser</button>
-                                    <button className="btn-sm danger" onClick={forgetMasterPassword}>Forget Stored</button>
+                                    <button className="btn-sm" onClick={() => saveSettingsPassword(false)} disabled={busy}>Update Password</button>
+                                    <button className="btn-sm danger" onClick={forgetMasterPassword} disabled={busy}>Delete Stored Password</button>
                                 </div>
                                 <div className="settings-hint">
                                     The master password is used to encrypt and decrypt your notes.
-                                    A note-specific password can override it per note.
+                                    It is required for every archive and is persisted in browser storage.
                                     Encryption: AES-256-GCM with PBKDF2 key derivation (210,000 iterations).
                                 </div>
                             </div>
@@ -1794,13 +1789,6 @@
                             </button>
                             <div className="toolbar-divider" />
                             <button
-                                className={`btn-icon ${showPasswordPanel ? "active" : ""}`}
-                                onClick={() => setShowPasswordPanel(!showPasswordPanel)}
-                                title="Password settings"
-                            >
-                                <IconKey />
-                            </button>
-                            <button
                                 className={`btn-icon ${showAttachments ? "active" : ""}`}
                                 onClick={() => setShowAttachments(!showAttachments)}
                                 title="Attachments"
@@ -1810,32 +1798,6 @@
                             </button>
                         </div>
                     </div>
-
-                    {/* Note Password Panel (collapsible) */}
-                    {showPasswordPanel && (
-                        <div className="password-panel">
-                            <div className="password-panel-header">
-                                <span className="password-panel-title">Note Password</span>
-                                <button className="btn-icon" onClick={() => setShowPasswordPanel(false)} title="Close">
-                                    <IconX />
-                                </button>
-                            </div>
-                            <div className="password-field">
-                                <label>Note Password Override (Optional)</label>
-                                <input
-                                    type="password"
-                                    value={notePassword}
-                                    onChange={(e) => setNotePassword(e.target.value)}
-                                    disabled={busy}
-                                    placeholder="Overrides master for this note"
-                                />
-                            </div>
-                            <div className="password-hint">
-                                When set, this password overrides the master password for this note only.
-                                Set master password in Settings.
-                            </div>
-                        </div>
-                    )}
 
                     {/* Note Editor */}
                     <textarea

@@ -36,8 +36,8 @@ Configured in `appsettings.json`:
 
 ### Notes Workflow
 
-- Use **Master Password** once and optionally save it in browser local storage.
-- Optionally provide a per-note password override for open/save operations.
+- Use a required **Master Password** for all note archives.
+- The master password is persisted in browser local storage after it is saved in Settings.
 - Open an archive to decrypt it in-browser and load:
   - `note.txt` into the note editor
   - all other zip entries as attachments
@@ -54,19 +54,19 @@ Configured in `appsettings.json`:
 ### Settings Page
 
 - Master password management lives on a dedicated Settings page (accessed from sidebar footer).
-- Opening Settings auto-saves the current note first; if saving fails, Settings is blocked.
+- Opening Settings auto-saves the current note first when a master password is already available.
 - Settings page includes:
   - Master password input
-  - "Remember in browser" checkbox (persists across page reloads via `localStorage`)
-  - "Save to Browser" button (immediately writes to `localStorage`)
-  - "Forget Stored" button (removes master password from `localStorage`)
+  - "Update Password" button (writes the password to `localStorage`)
+  - "Delete Stored Password" button (removes the persisted master password)
+  - "Save and Return" button (persists the password, closes Settings, and reloads the current note if one is open)
 
 ### Password Model
 
-- Either a master password or a per-note password is required to save/open notes.
-- Note password overrides the master password when set.
-- Creating a new note clears the note password field.
-- If no password is available, save/open/switch operations are blocked with a descriptive error.
+- The master password is the only password used to encrypt and decrypt note archives.
+- A non-empty master password is required before notes can be opened or saved.
+- If no master password is available, save/open operations are blocked with a descriptive error and Settings is shown until one is saved.
+- Updating the master password re-encrypts the currently opened note with the new password and reloads it when Settings is closed.
 
 ### Attachments
 
@@ -137,8 +137,8 @@ Algorithm:
 
 - **Single-user design** -- the app is designed for a single user with one set of login credentials. There is no multi-user or role-based access control.
 - **No server-side encryption** -- the backend stores encrypted blobs as opaque files. It has no knowledge of note contents or encryption keys. A compromised server yields only ciphertext.
-- **Password stored in localStorage** -- the "Remember in browser" feature stores the master password in plaintext in `localStorage`. Anyone with access to the browser or its dev tools can read it.
-- **No password recovery** -- if the master or note password is lost, the corresponding archives cannot be decrypted. There is no recovery mechanism.
+- **Password stored in localStorage** -- the persisted browser copy of the master password is stored in plaintext in `localStorage`. Anyone with access to the browser or its dev tools can read it.
+- **No password recovery** -- if the master password is lost, the corresponding archives cannot be decrypted. There is no recovery mechanism.
 - **Upload size limit** -- the server allows uploads up to 1 GB (`MultipartBodyLengthLimit`).
 - **No CSRF protection** -- anti-forgery is disabled on mutating endpoints (`DisableAntiforgery()`). The app relies on `SameSite=Lax` cookies for CSRF mitigation.
 
@@ -147,7 +147,7 @@ Algorithm:
 - **No search** -- there is no way to search note contents or archive names from the UI.
 - **No note versioning** -- saving overwrites the previous version with no history or undo.
 - **No multi-device sync** -- notes are stored on a single server filesystem with no replication or sync protocol.
-- **No password strength validation** -- any non-empty string is accepted as a password.
+- **No password strength validation** -- any non-empty string is accepted as the master password.
 - **Plaintext note editor** -- the editor is a plain `<textarea>` with no rich text, markdown preview, or syntax highlighting.
 - **No offline support** -- the app requires a network connection to the backend for all operations (list, open, save, delete).
 - **Single-file frontend** -- the entire React UI is in `wwwroot/index.html` with no build step, bundling, or component splitting.
