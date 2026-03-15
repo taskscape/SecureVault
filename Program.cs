@@ -29,7 +29,7 @@ builder.Services
         options.Cookie.Name = "PasswApp.Auth";
         options.SlidingExpiration = true;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
-        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SameSite = SameSiteMode.Strict;
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
 
     });
@@ -56,12 +56,23 @@ app.UseAuthorization();
 
 app.Use((context, next) =>
 {
-    context.Response.Headers.Append("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://unpkg.com; frame-ancestors 'none';");
     context.Response.Headers.Append("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';");
     context.Response.Headers.Append("X-Frame-Options", "DENY");
     context.Response.Headers.Append("X-Content-Type-Options", "nosniff");
     context.Response.Headers.Append("Referrer-Policy", "strict-origin-when-cross-origin");
     return next();
+});
+app.Use(async (context, next) =>
+{
+    if (IsStateChangingApiRequest(context.Request) &&
+        !IsTrustedSameOriginRequest(context.Request))
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { error = "Cross-site request rejected." });
+        return;
+    }
+
+    await next();
 });
 app.Use(async (context, next) =>
 {
@@ -177,8 +188,7 @@ app.MapPost("/api/auth/login", async (
 
     return Results.Ok(new { username = options.Value.Username });
 })
-.WithName("Login")
-.DisableAntiforgery();
+.WithName("Login");
 
 app.MapPost("/api/auth/logout", async (HttpContext httpContext, AuthAuditWriter authAuditWriter) =>
 {
@@ -196,8 +206,7 @@ app.MapPost("/api/auth/logout", async (HttpContext httpContext, AuthAuditWriter 
     return Results.Ok();
 })
 .WithName("Logout")
-.RequireAuthorization()
-.DisableAntiforgery();
+.RequireAuthorization();
 
 app.MapGet("/api/auth/status", (HttpContext httpContext) =>
 {
@@ -249,8 +258,7 @@ app.MapPost("/api/archives/upload", async (HttpRequest request, IOptions<Archive
     });
 })
 .WithName("UploadArchive")
-.RequireAuthorization()
-.DisableAntiforgery();
+.RequireAuthorization();
 
 app.MapGet("/api/archives", (IOptions<ArchiveStorageOptions> options) =>
 {
@@ -331,6 +339,43 @@ static bool IsAnonymousPath(PathString requestPath)
     return requestPath.StartsWithSegments("/login.html", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/login", StringComparison.OrdinalIgnoreCase) ||
            requestPath.StartsWithSegments("/api/auth/status", StringComparison.OrdinalIgnoreCase);
+}
+
+static bool IsStateChangingApiRequest(HttpRequest request)
+{
+    if (!request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+    {
+        return false;
+    }
+
+    return HttpMethods.IsPost(request.Method) ||
+           HttpMethods.IsPut(request.Method) ||
+           HttpMethods.IsPatch(request.Method) ||
+           HttpMethods.IsDelete(request.Method);
+}
+
+static bool IsTrustedSameOriginRequest(HttpRequest request)
+{
+    var expectedOrigin = $"{request.Scheme}://{request.Host.Value}";
+    var originHeader = request.Headers.Origin.ToString();
+    if (!string.IsNullOrWhiteSpace(originHeader))
+    {
+        return string.Equals(originHeader, expectedOrigin, StringComparison.OrdinalIgnoreCase);
+    }
+
+    var refererHeader = request.Headers.Referer.ToString();
+    if (string.IsNullOrWhiteSpace(refererHeader))
+    {
+        return false;
+    }
+
+    if (!Uri.TryCreate(refererHeader, UriKind.Absolute, out var refererUri))
+    {
+        return false;
+    }
+
+    return string.Equals(refererUri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase) &&
+           string.Equals(refererUri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
 }
 
 static string ResolveClientIp(HttpContext httpContext)
