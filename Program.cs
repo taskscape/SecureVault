@@ -9,6 +9,14 @@ using PasswApp.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.ConfigureHttpsDefaults(httpsOptions =>
+    {
+        httpsOptions.SslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13;
+    });
+});
+
 builder.Services.AddOpenApi();
 builder.Services.Configure<ArchiveStorageOptions>(builder.Configuration.GetSection("ArchiveStorage"));
 builder.Services.Configure<AppLoginOptions>(builder.Configuration.GetSection("Authentication"));
@@ -19,6 +27,14 @@ builder.Services.Configure<FormOptions>(options =>
 });
 builder.Services.AddSingleton<AuthProtectionService>();
 builder.Services.AddSingleton<AuthAuditWriter>();
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ITicketStore, MemoryCacheTicketStore>();
+builder.Services.AddOptions<CookieAuthenticationOptions>(CookieAuthenticationDefaults.AuthenticationScheme)
+    .Configure<ITicketStore>((options, store) =>
+    {
+        options.SessionStore = store;
+    });
+
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -258,9 +274,11 @@ app.MapPost("/api/archives/upload", async (HttpRequest request, IOptions<Archive
         ? $"archive-{DateTime.UtcNow:yyyyMMddHHmmssfff}.enczip"
         : Path.GetFileName(uploadedFile.FileName);
 
-    var normalizedName = requestedName.EndsWith(".enczip", StringComparison.OrdinalIgnoreCase)
-        ? requestedName
-        : Path.ChangeExtension(requestedName, ".enczip");
+    var sanitizedName = SanitizeArchiveName(requestedName);
+
+    var normalizedName = sanitizedName.EndsWith(".enczip", StringComparison.OrdinalIgnoreCase)
+        ? sanitizedName
+        : Path.ChangeExtension(sanitizedName, ".enczip");
 
     var targetPath = Path.Combine(options.Value.StoragePath, normalizedName);
 
@@ -352,6 +370,20 @@ static string BuildUniqueArchiveName(string storagePath, string fileName)
     var stem = Path.GetFileNameWithoutExtension(fileName);
     var extension = Path.GetExtension(fileName);
     return $"{stem}-{Guid.NewGuid():N}{extension}";
+}
+
+static string SanitizeArchiveName(string raw)
+{
+    var safe = System.Text.RegularExpressions.Regex.Replace(raw, @"[\\/:""*?<>|+%&#{}\[\]^~`]", "-");
+    safe = System.Text.RegularExpressions.Regex.Replace(safe, @"\s+", "-");
+    safe = safe.Trim('-', '.');
+
+    if (string.IsNullOrWhiteSpace(safe))
+    {
+        safe = $"archive-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+    }
+
+    return safe;
 }
 
 static bool IsAnonymousPath(PathString requestPath)

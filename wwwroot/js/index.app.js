@@ -588,8 +588,12 @@ function App() {
     setNoteArchiveName(buildDefaultArchiveName());
     setActiveArchiveName("");
     setShowAttachments(false);
+    setShowSettings(false);
     setNoteModified(false);
     clearAttachmentPickers();
+    if (window.innerWidth <= 768) {
+      setSidebarOpen(false);
+    }
     setOkStatus("Started a new note.");
   }
   async function loadArchives() {
@@ -806,6 +810,7 @@ function App() {
     }
     try {
       await loadArchiveIntoEditor(archiveName, masterPassword);
+      setShowSettings(false);
       setOkStatus(`Opened '${archiveName}'.`);
     } catch (error) {
       setErrorStatus(error instanceof Error ? error.message : "Failed to open archive.");
