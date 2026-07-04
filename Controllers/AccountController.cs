@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
-using Passwords.Models;
-using Passwords.Services;
+using SecureVault.Models;
+using SecureVault.Services;
 
-namespace Passwords.Controllers;
+namespace SecureVault.Controllers;
 
 public class AccountController : Controller
 {

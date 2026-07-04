@@ -30,7 +30,7 @@
     --shadow-md:  0 4px 16px rgba(0,0,0,0.5);
     --shadow-lg:  0 8px 32px rgba(0,0,0,0.6);
 
-    --sidebar-w:  260px;
+    --sidebar-w:  312px;
     --header-h:   60px;
 
     --font-sans:  "Inter", "Segoe UI", system-ui, sans-serif;
@@ -176,6 +176,10 @@ p { margin: 0 0 1rem; color: var(--color-text-dim); }
     margin-bottom: 10px;
 }
 
+.sidebar-user-meta {
+    min-width: 0;
+}
+
 .sidebar-avatar {
     width: 32px;
     height: 32px;
@@ -194,6 +198,7 @@ p { margin: 0 0 1rem; color: var(--color-text-dim); }
     font-size: 13px;
     font-weight: 600;
     color: var(--color-text);
+    overflow-wrap: anywhere;
 }
 
 .sidebar-username-label {

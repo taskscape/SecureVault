@@ -1,6 +1,6 @@
 {
   "profiles": {
-    "Passwords": {
+    "SecureVault": {
       "commandName": "Project",
       "launchBrowser": true,
       "environmentVariables": {

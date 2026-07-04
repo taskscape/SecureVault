@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Http;
-using Passwords.Services;
+using SecureVault.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 

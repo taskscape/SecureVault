@@ -1,6 +1,23 @@
-# Vault — Secrets Manager
+# SecureVault — Secrets Manager
 
 A lightweight ASP.NET Core MVC web application for storing and sharing secrets (passwords, tokens, API keys, etc.) within a small team. All data is persisted in plain JSON files — no external database required.
+
+---
+
+## Functionality
+
+SecureVault provides a small team with a browser-based place to share selected passwords and keep shared secret entries in a common vault while controlling who can read each entry's contents.
+
+- Users sign in with accounts stored in `App_Data/users.json`; authenticated sessions expire after 30 minutes of inactivity.
+- Signed-in users can create entries with a title, free-form secret details, and an optional comma-separated access list.
+- The entries page shows all entry titles and includes client-side search by title. Entries the current user cannot read are shown as restricted instead of exposing their details.
+- Entry contents are readable by the owner, explicitly listed users, administrators, or everyone when the entry's `Users` value is `"*"`.
+- Users who cannot read an entry can submit an access request. Entry owners see pending request counts in the sidebar and can approve or decline requests from the requests inbox.
+- Approving a request adds the requester to the entry's access list; declining removes the pending request without changing access.
+- Users who can read an entry can edit it. Each create or update records a history snapshot so the details page can show prior versions.
+- The app logs successful logins, entry creation, entry updates, and authorized entry opens to `App_Data/access.json`.
+- On startup, the app creates missing JSON data files and runs lightweight data migrations for history records, admin flags, and entry ownership.
+- Direct browser access to `.json` files is blocked by middleware so the data files are not served as static files.
 
 ---
 
@@ -323,7 +340,7 @@ These migrations allow the application to be upgraded in place without manually 
 ## Project Structure
 
 ```
-SecretsManager2/
+SecureVault/
 ├── App_Data/               JSON data files (auto-created at runtime)
 │   ├── users.json
 │   ├── entries.json

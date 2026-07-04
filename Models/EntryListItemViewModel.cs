@@ -1,4 +1,4 @@
-namespace Passwords.Models;
+namespace SecureVault.Models;
 
 public class EntryListItemViewModel
 {

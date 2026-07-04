@@ -1,7 +1,7 @@
 using System.Text.Json;
-using Passwords.Models;
+using SecureVault.Models;
 
-namespace Passwords.Services;
+namespace SecureVault.Services;
 
 public class JsonDataStore
 {

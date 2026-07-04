@@ -1,5 +1,5 @@
 @inject IHttpContextAccessor HttpContextAccessor
-@inject Passwords.Services.JsonDataStore DataStore
+@inject SecureVault.Services.JsonDataStore DataStore
 @{
     var user = HttpContextAccessor.HttpContext?.Session.GetString("username");
     var isLoggedIn = !string.IsNullOrEmpty(user);
@@ -11,7 +11,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Vault</title>
+    <title>@ViewData["Title"] - SecureVault</title>
     <link rel="stylesheet" href="~/css/site.css" />
 </head>
 <body>
@@ -26,7 +26,7 @@
                     <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>
                 </svg>
             </div>
-            Vault
+            SecureVault
         </div>
         <button class="hamburger" id="hamburgerBtn" aria-label="Open menu">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -49,7 +49,7 @@
                         <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/>
                     </svg>
                 </div>
-                <span class="sidebar-logo-text">Vault</span>
+                <span class="sidebar-logo-text">SecureVault</span>
             </a>
 
             <nav class="sidebar-nav">
@@ -81,7 +81,7 @@
                             </span>
                         }
                     </div>
-                    <div>
+                    <div class="sidebar-user-meta">
                         <div class="sidebar-username">@user</div>
                         <div class="sidebar-username-label">Signed in</div>
                     </div>
