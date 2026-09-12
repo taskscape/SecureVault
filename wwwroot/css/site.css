@@ -1,3 +1,7 @@
+/* Load Inter before all style rules so browsers process the import and fetch
+   the webfont instead of falling back to a locally installed system font. */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
 /* ============================================================
    Design tokens
    ============================================================ */
@@ -56,9 +60,6 @@ body {
     min-height: 100%;
     -webkit-font-smoothing: antialiased;
 }
-
-/* Google Fonts – loaded via @import so no external <link> needed in the layout */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 a {
     color: var(--color-accent-h);

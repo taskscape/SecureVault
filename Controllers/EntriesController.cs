@@ -41,6 +41,8 @@ public class EntriesController : Controller
 
         var currentUser = _store.GetUser(CurrentUser);
         var canRead     = _store.CanUserReadEntry(entry, currentUser);
+        var canManage   = _store.CanUserModifyEntry(entry, currentUser) &&
+                          _store.CanUserAdministerEntryAccess(entry, currentUser);
 
         if (canRead)
             _store.LogEntryOpened(CurrentUser, entry);
@@ -49,6 +51,7 @@ public class EntriesController : Controller
         {
             Entry             = entry,
             CanRead           = canRead,
+            CanManageEntry    = canManage,
             HasPendingRequest = !canRead && _store.HasPendingRequest(CurrentUser, id),
             OwnerUsername     = entry.CreatedBy
         };
@@ -92,7 +95,7 @@ public class EntriesController : Controller
         if (entry == null) return NotFound();
 
         var currentUser = _store.GetUser(CurrentUser);
-        if (!_store.CanUserReadEntry(entry, currentUser)) return Forbid();
+        if (!CanManageEntry(entry, currentUser)) return StatusCode(StatusCodes.Status403Forbidden);
 
         var model = new EntryEditViewModel
         {
@@ -120,7 +123,7 @@ public class EntriesController : Controller
         var entry = _store.GetEntry(model.Id);
         if (entry == null) return NotFound();
         var currentUser = _store.GetUser(CurrentUser);
-        if (!_store.CanUserReadEntry(entry, currentUser)) return Forbid();
+        if (!CanManageEntry(entry, currentUser)) return StatusCode(StatusCodes.Status403Forbidden);
 
         var updated = _store.UpdateEntry(
             model.Id,
@@ -152,5 +155,8 @@ public class EntriesController : Controller
 
     private string CurrentUser => HttpContext.Session.GetString("username") ?? "";
     private bool IsLoggedIn    => !string.IsNullOrEmpty(CurrentUser);
+    private bool CanManageEntry(Entry entry, User? currentUser) =>
+        _store.CanUserModifyEntry(entry, currentUser) &&
+        _store.CanUserAdministerEntryAccess(entry, currentUser);
     private IActionResult RedirectToLogin() => RedirectToAction("Login", "Account");
 }

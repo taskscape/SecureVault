@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using SecureVault.Models;
 using SecureVault.Services;
 
@@ -26,16 +27,20 @@ public class AccountController : Controller
 
     [HttpPost]
     [ValidateAntiForgeryToken]
+    [EnableRateLimiting("login")]
     public IActionResult Login(LoginViewModel model)
     {
+        var sourceAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         if (string.IsNullOrWhiteSpace(model.Username) || string.IsNullOrWhiteSpace(model.Password))
         {
+            _store.LogFailedLogin(model.Username, sourceAddress);
             ViewData["Error"] = "Username and password are required.";
             return View(model);
         }
 
         if (!_store.ValidateUser(model.Username, model.Password))
         {
+            _store.LogFailedLogin(model.Username, sourceAddress);
             ViewData["Error"] = "Invalid username or password.";
             return View(model);
         }

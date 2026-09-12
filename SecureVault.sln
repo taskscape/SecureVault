@@ -5,6 +5,12 @@ VisualStudioVersion = 17.14.36310.24 d17.14
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SecureVault", "SecureVault.csproj", "{BB6FB5CD-8720-2D8A-AACE-83A8EDDC12AE}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SecureVault.Tests", "tests\SecureVault.Tests\SecureVault.Tests.csproj", "{9139DE18-CD44-44FF-985F-8AB79DDDC494}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SecureVault.StorageWorker", "tests\SecureVault.StorageWorker\SecureVault.StorageWorker.csproj", "{DB2083AF-37C1-42EC-89F1-83CE40240DC6}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,9 +21,21 @@ Global
 		{BB6FB5CD-8720-2D8A-AACE-83A8EDDC12AE}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{BB6FB5CD-8720-2D8A-AACE-83A8EDDC12AE}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{BB6FB5CD-8720-2D8A-AACE-83A8EDDC12AE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9139DE18-CD44-44FF-985F-8AB79DDDC494}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9139DE18-CD44-44FF-985F-8AB79DDDC494}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9139DE18-CD44-44FF-985F-8AB79DDDC494}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9139DE18-CD44-44FF-985F-8AB79DDDC494}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DB2083AF-37C1-42EC-89F1-83CE40240DC6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DB2083AF-37C1-42EC-89F1-83CE40240DC6}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DB2083AF-37C1-42EC-89F1-83CE40240DC6}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DB2083AF-37C1-42EC-89F1-83CE40240DC6}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{9139DE18-CD44-44FF-985F-8AB79DDDC494} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{DB2083AF-37C1-42EC-89F1-83CE40240DC6} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {2F188183-AD44-49B9-810C-54BBA08C5948}

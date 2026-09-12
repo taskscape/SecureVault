@@ -6,8 +6,11 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Update="App_Data\*.json">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
+    <Compile Remove="tests\**\*.cs" />
+    <Content Remove="tests\**" />
+    <None Remove="tests\**" />
+    <!-- Mutable vault data must never replace installed data during deployment. -->
+    <Content Remove="App_Data\**" />
+    <None Remove="App_Data\**" />
   </ItemGroup>
 </Project>

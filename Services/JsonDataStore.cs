@@ -1,51 +1,98 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Identity;
 using SecureVault.Models;
 
 namespace SecureVault.Services;
 
 public class JsonDataStore
 {
-    private readonly object _lock = new();
+    private readonly StoreFileLock _lock;
     private readonly string _usersPath;
-    private readonly string _entriesPath;
+    private readonly EntryFileStore _entries;
     private readonly string _accessPath;
     private readonly string _requestsPath;
+    private readonly IPasswordHasher<User> _passwordHasher;
 
     private static readonly JsonSerializerOptions _readOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
-    public JsonDataStore(IHostEnvironment env)
+    public JsonDataStore(IHostEnvironment env, IPasswordHasher<User> passwordHasher, VaultEncryption vaultEncryption)
     {
+        _passwordHasher = passwordHasher;
         var dataDir = Path.Combine(env.ContentRootPath, "App_Data");
         Directory.CreateDirectory(dataDir);
+        _lock = new StoreFileLock(Path.Combine(dataDir, ".store.lock"));
+        _entries = new EntryFileStore(dataDir, vaultEncryption);
 
         _usersPath    = Path.Combine(dataDir, "users.json");
-        _entriesPath  = Path.Combine(dataDir, "entries.json");
         _accessPath   = Path.Combine(dataDir, "access.json");
         _requestsPath = Path.Combine(dataDir, "requests.json");
 
-        EnsureSeedData();
-        MigrateEntries();
-        MigrateUsers();
-        MigrateEntryOwners();
+        using (_lock.Acquire())
+        {
+            _entries.Initialize(CreateSeedEntries);
+            EnsureSeedData();
+            MigrateEntries();
+            MigrateUsers();
+            MigrateEntryOwners();
+        }
     }
 
     // ── User helpers ──────────────────────────────────────────────────────────
 
     public bool ValidateUser(string username, string password)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var users = Load<List<User>>(_usersPath) ?? new List<User>();
-            return users.Any(u => u.Username == username && u.Password == password);
+            if (string.IsNullOrWhiteSpace(password)) return false;
+            // Refuse ambiguous identities: downstream ACL lookup is case-insensitive.
+            var matches = users.Where(u => string.Equals(u.Username, username, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count != 1 || matches[0].Username != username) return false;
+            var user = matches[0];
+
+            if (user.PasswordHash != null)
+            {
+                PasswordVerificationResult result;
+                try
+                {
+                    result = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, password);
+                }
+                catch (FormatException)
+                {
+                    return false;
+                }
+
+                if (result == PasswordVerificationResult.Failed) return false;
+                if (result == PasswordVerificationResult.SuccessRehashNeeded || user.Password != null)
+                {
+                    if (result == PasswordVerificationResult.SuccessRehashNeeded)
+                        user.PasswordHash = _passwordHasher.HashPassword(user, password);
+                    user.Password = null;
+                    Save(_usersPath, users);
+                }
+                return true;
+            }
+
+            if (string.IsNullOrWhiteSpace(user.Password) || !CryptographicOperations.FixedTimeEquals(
+                    SHA256.HashData(Encoding.UTF8.GetBytes(user.Password)),
+                    SHA256.HashData(Encoding.UTF8.GetBytes(password)))) return false;
+
+            user.PasswordHash = _passwordHasher.HashPassword(user, password);
+            user.Password = null;
+            // Commit before returning success, so no session is issued if migration fails.
+            Save(_usersPath, users);
+            return true;
         }
     }
 
     public User? GetUser(string username)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var users = Load<List<User>>(_usersPath) ?? new List<User>();
             return users.FirstOrDefault(u =>
@@ -81,23 +128,35 @@ public class JsonDataStore
         return allowed.Any(u => string.Equals(u, currentUser.Username, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// Returns true if <paramref name="currentUser"/> can change an entry's title or secret.
+    /// Sharing an entry grants read access only; entry owners and administrators retain management access.
+    /// </summary>
+    public bool CanUserModifyEntry(Entry entry, User? currentUser) =>
+        IsEntryOwnerOrAdministrator(entry, currentUser);
+
+    /// <summary>
+    /// Returns true if <paramref name="currentUser"/> can change who may read an entry.
+    /// Sharing an entry never delegates administration of its access list.
+    /// </summary>
+    public bool CanUserAdministerEntryAccess(Entry entry, User? currentUser) =>
+        IsEntryOwnerOrAdministrator(entry, currentUser);
+
     // ── Entry CRUD ────────────────────────────────────────────────────────────
 
     public IReadOnlyList<Entry> GetEntries()
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            return entries.ToList();
+            return _entries.ReadAll();
         }
     }
 
     public Entry? GetEntry(int id)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            return entries.FirstOrDefault(e => e.Id == id);
+            return _entries.Read(id);
         }
     }
 
@@ -108,10 +167,9 @@ public class JsonDataStore
 
     public Entry AddEntry(string title, string details, string? users, string user)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            var nextId  = entries.Count == 0 ? 1 : entries.Max(e => e.Id) + 1;
+            var nextId = _entries.NextId();
             var now     = DateTime.UtcNow;
             var entry = new Entry
             {
@@ -133,8 +191,7 @@ public class JsonDataStore
                 }
             };
 
-            entries.Add(entry);
-            Save(_entriesPath, entries);
+            _entries.Save(entry);
             LogAccess(new AccessLogEntry
             {
                 TimestampUtc = now,
@@ -155,14 +212,21 @@ public class JsonDataStore
 
     public bool UpdateEntry(int id, string title, string details, string? users, string user)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            var entry   = entries.FirstOrDefault(e => e.Id == id);
+            var entry = _entries.Read(id);
             if (entry == null) return false;
 
+            var usersList = Load<List<User>>(_usersPath) ?? new List<User>();
+            var currentUser = usersList.FirstOrDefault(u =>
+                string.Equals(u.Username, user, StringComparison.OrdinalIgnoreCase));
+            if (!CanUserModifyEntry(entry, currentUser) ||
+                !CanUserAdministerEntryAccess(entry, currentUser))
+                return false;
+
             var now = DateTime.UtcNow;
-            entry.History ??= new List<EntryHistoryRecord>();
+            // Reloaded under the filesystem lock: stale forms cannot erase history.
+            PreserveCurrentVersion(entry);
             entry.History.Add(new EntryHistoryRecord
             {
                 ChangedAtUtc = now,
@@ -175,7 +239,7 @@ public class JsonDataStore
             entry.Title   = title;
             entry.Details = details;
             entry.Users   = users;
-            Save(_entriesPath, entries);
+            _entries.Save(entry);
             LogAccess(new AccessLogEntry
             {
                 TimestampUtc = now,
@@ -193,7 +257,7 @@ public class JsonDataStore
 
     public bool HasPendingRequest(string requesterUsername, int entryId)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var requests = Load<List<AccessRequest>>(_requestsPath) ?? new List<AccessRequest>();
             return requests.Any(r =>
@@ -205,7 +269,7 @@ public class JsonDataStore
     /// <summary>Creates an access request. Returns false if one already exists.</summary>
     public bool CreateAccessRequest(string requesterUsername, int entryId)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var requests = Load<List<AccessRequest>>(_requestsPath) ?? new List<AccessRequest>();
             if (requests.Any(r =>
@@ -231,10 +295,10 @@ public class JsonDataStore
     /// <summary>Returns all pending requests for entries owned by the given user.</summary>
     public IReadOnlyList<AccessRequest> GetPendingRequestsForOwner(string ownerUsername)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var requests = Load<List<AccessRequest>>(_requestsPath) ?? new List<AccessRequest>();
-            var entries  = Load<List<Entry>>(_entriesPath)          ?? new List<Entry>();
+            var entries  = _entries.ReadAll();
 
             var ownedIds = entries
                 .Where(e => string.Equals(e.CreatedBy, ownerUsername, StringComparison.OrdinalIgnoreCase))
@@ -259,14 +323,13 @@ public class JsonDataStore
     /// </summary>
     public bool ApproveRequest(int requestId, string currentUser)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var requests = Load<List<AccessRequest>>(_requestsPath) ?? new List<AccessRequest>();
             var request  = requests.FirstOrDefault(r => r.Id == requestId);
             if (request == null) return false;
 
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            var entry   = entries.FirstOrDefault(e => e.Id == request.EntryId);
+            var entry = _entries.Read(request.EntryId);
             if (entry == null) return false;
             if (!string.Equals(entry.CreatedBy, currentUser, StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -282,9 +345,13 @@ public class JsonDataStore
                                  .Select(u => u.Trim())
                                  .ToList();
                 if (!allowed.Any(u => string.Equals(u, request.RequestedBy, StringComparison.OrdinalIgnoreCase)))
+                {
+                    PreserveCurrentVersion(entry);
                     allowed.Add(request.RequestedBy);
-                entry.Users = string.Join(", ", allowed);
-                Save(_entriesPath, entries);
+                    entry.Users = string.Join(", ", allowed);
+                    entry.History.Add(Snapshot(entry, currentUser, DateTime.UtcNow));
+                    _entries.Save(entry);
+                }
             }
 
             requests.Remove(request);
@@ -296,14 +363,13 @@ public class JsonDataStore
     /// <summary>Declines the request (removes it without granting access). Owner only.</summary>
     public bool DeclineRequest(int requestId, string currentUser)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             var requests = Load<List<AccessRequest>>(_requestsPath) ?? new List<AccessRequest>();
             var request  = requests.FirstOrDefault(r => r.Id == requestId);
             if (request == null) return false;
 
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            var entry   = entries.FirstOrDefault(e => e.Id == request.EntryId);
+            var entry = _entries.Read(request.EntryId);
             if (entry == null) return false;
             if (!string.Equals(entry.CreatedBy, currentUser, StringComparison.OrdinalIgnoreCase))
                 return false;
@@ -318,7 +384,7 @@ public class JsonDataStore
 
     public void LogLogin(string user)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             LogAccess(new AccessLogEntry
             {
@@ -329,9 +395,27 @@ public class JsonDataStore
         }
     }
 
+    /// <summary>
+    /// Records an unsuccessful sign-in without retaining the submitted credential.
+    /// Source addresses are audit metadata only and must not be treated as trusted identity.
+    /// </summary>
+    public void LogFailedLogin(string? username, string? sourceAddress)
+    {
+        using (_lock.Acquire())
+        {
+            LogAccess(new AccessLogEntry
+            {
+                TimestampUtc = DateTime.UtcNow,
+                User = username ?? string.Empty,
+                Action = "LoginFailure",
+                Notes = $"SourceAddress={sourceAddress ?? "unknown"}"
+            });
+        }
+    }
+
     public void LogEntryOpened(string user, Entry entry)
     {
-        lock (_lock)
+        using (_lock.Acquire())
         {
             LogAccess(new AccessLogEntry
             {
@@ -353,117 +437,78 @@ public class JsonDataStore
 
     // ── Migrations ────────────────────────────────────────────────────────────
 
+    private static EntryHistoryRecord Snapshot(Entry entry, string user, DateTime timestamp) => new()
+    {
+        ChangedAtUtc = timestamp, ChangedBy = user,
+        Title = entry.Title, Details = entry.Details, Users = entry.Users
+    };
+
+    private static void PreserveCurrentVersion(Entry entry)
+    {
+        entry.History ??= new List<EntryHistoryRecord>();
+        var last = entry.History.LastOrDefault();
+        if (last == null || last.Title != entry.Title || last.Details != entry.Details || last.Users != entry.Users)
+            entry.History.Add(Snapshot(entry, "(pre-history)", DateTime.MinValue));
+    }
+
+    private static bool IsEntryOwnerOrAdministrator(Entry entry, User? currentUser) =>
+        currentUser != null &&
+        (currentUser.IsAdmin || string.Equals(entry.CreatedBy, currentUser.Username, StringComparison.OrdinalIgnoreCase));
+
     private void MigrateEntries()
     {
-        lock (_lock)
+        foreach (var entry in _entries.ReadAll())
         {
-            if (!File.Exists(_entriesPath)) return;
-
-            var entries  = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            var migrated = false;
-
-            foreach (var entry in entries)
+            if (entry.History == null || entry.History.Count == 0)
             {
-                if (entry.History == null || entry.History.Count == 0)
-                {
-                    entry.History = new List<EntryHistoryRecord>
-                    {
-                        new EntryHistoryRecord
-                        {
-                            ChangedAtUtc = DateTime.MinValue,
-                            ChangedBy    = "(pre-history)",
-                            Title        = entry.Title,
-                            Details      = entry.Details,
-                            Users        = entry.Users
-                        }
-                    };
-                    migrated = true;
-                }
+                PreserveCurrentVersion(entry);
+                _entries.Save(entry);
             }
-
-            if (migrated) Save(_entriesPath, entries);
         }
     }
 
     private void MigrateUsers()
     {
-        lock (_lock)
+        if (!File.Exists(_usersPath)) return;
+        var users = Load<List<User>>(_usersPath) ?? new List<User>();
+        var adminUser = users.FirstOrDefault(u =>
+            string.Equals(u.Username, "admin", StringComparison.OrdinalIgnoreCase));
+        if (adminUser != null && !adminUser.IsAdmin)
         {
-            if (!File.Exists(_usersPath)) return;
-
-            var users    = Load<List<User>>(_usersPath) ?? new List<User>();
-            var migrated = false;
-
-            var adminUser = users.FirstOrDefault(u =>
-                string.Equals(u.Username, "admin", StringComparison.OrdinalIgnoreCase));
-            if (adminUser != null && !adminUser.IsAdmin)
-            {
-                adminUser.IsAdmin = true;
-                migrated = true;
-            }
-
-            if (migrated) Save(_usersPath, users);
+            adminUser.IsAdmin = true;
+            Save(_usersPath, users);
         }
     }
 
     private void MigrateEntryOwners()
     {
-        lock (_lock)
+        var entries = _entries.ReadAll();
+        if (!entries.Any(e => string.IsNullOrEmpty(e.CreatedBy))) return;
+        var users = Load<List<User>>(_usersPath) ?? new List<User>();
+        var defaultOwner = users.FirstOrDefault(u => u.IsAdmin)?.Username ?? "admin";
+        foreach (var entry in entries.Where(e => string.IsNullOrEmpty(e.CreatedBy)))
         {
-            if (!File.Exists(_entriesPath)) return;
-
-            var entries = Load<List<Entry>>(_entriesPath) ?? new List<Entry>();
-            if (!entries.Any(e => string.IsNullOrEmpty(e.CreatedBy))) return;
-
-            var users        = Load<List<User>>(_usersPath) ?? new List<User>();
-            var defaultOwner = users.FirstOrDefault(u => u.IsAdmin)?.Username ?? "admin";
-
-            foreach (var entry in entries.Where(e => string.IsNullOrEmpty(e.CreatedBy)))
-                entry.CreatedBy = defaultOwner;
-
-            Save(_entriesPath, entries);
+            entry.CreatedBy = defaultOwner;
+            _entries.Save(entry);
         }
     }
-
-    // ── Seed data ─────────────────────────────────────────────────────────────
 
     private void EnsureSeedData()
     {
-        // Users are managed exclusively via users.json — no automatic creation here.
-
-        if (!File.Exists(_entriesPath))
-        {
-            var now = DateTime.UtcNow;
-            Save(_entriesPath, new List<Entry>
-            {
-                new Entry
-                {
-                    Id        = 1,
-                    Title     = "First Entry",
-                    Details   = "Replace this with real data.",
-                    CreatedBy = "admin",
-                    History   = new List<EntryHistoryRecord>
-                    {
-                        new EntryHistoryRecord
-                        {
-                            ChangedAtUtc = now,
-                            ChangedBy    = "system",
-                            Title        = "First Entry",
-                            Details      = "Replace this with real data."
-                        }
-                    }
-                }
-            });
-        }
-
-        if (!File.Exists(_accessPath))
-            Save(_accessPath, new List<AccessLogEntry>());
-
-        if (!File.Exists(_requestsPath))
-            Save(_requestsPath, new List<AccessRequest>());
+        // Users are managed exclusively via users.json; no automatic creation.
+        if (!File.Exists(_accessPath)) Save(_accessPath, new List<AccessLogEntry>());
+        if (!File.Exists(_requestsPath)) Save(_requestsPath, new List<AccessRequest>());
     }
 
-    // ── Storage helpers ───────────────────────────────────────────────────────
+    private static List<Entry> CreateSeedEntries()
+    {
+        var entry = new Entry
+        {
+            Id = 1, Title = "First Entry", Details = "Replace this with real data.", CreatedBy = "admin"
+        };
+        entry.History.Add(Snapshot(entry, "system", DateTime.UtcNow));
+        return [entry];
+    }
 
     private static T? Load<T>(string path)
     {
@@ -476,6 +521,6 @@ public class JsonDataStore
     private static void Save<T>(string path, T data)
     {
         var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(path, json);
+        AtomicFile.WriteAllText(path, json);
     }
 }

@@ -36,7 +36,7 @@
                 · Owner: <strong>@Model.OwnerUsername</strong>
             </div>
         </div>
-        @if (Model.CanRead)
+        @if (Model.CanManageEntry)
         {
             <div class="detail-header-actions">
                 <a class="btn btn-ghost" asp-action="Edit" asp-route-id="@Model.Entry.Id">

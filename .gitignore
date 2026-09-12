@@ -2,7 +2,6 @@
 bin
 obj
 *.user
-App_Data/*.json
-App_Data/*.json
+App_Data/
 .claude
 .dotnet
