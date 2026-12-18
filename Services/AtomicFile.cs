@@ -18,8 +18,18 @@ internal static class AtomicFile
 
             // Same-directory replacement preserves the old file if the write fails.
             // Do not retain a backup containing bootstrap passwords or plaintext vault data.
-            if (File.Exists(path)) File.Replace(temporaryPath, path, null);
-            else File.Move(temporaryPath, path);
+            if (!File.Exists(path)) File.Move(temporaryPath, path);
+            else if (OperatingSystem.IsWindows())
+            {
+                // Use a single rename on Windows. ReplaceFile can lose the destination
+                // if interrupted between removing the old name and publishing the new one.
+                try { File.Move(temporaryPath, path, overwrite: true); }
+                catch (UnauthorizedAccessException ex)
+                {
+                    throw new IOException("Unable to replace the vault file.", ex);
+                }
+            }
+            else File.Replace(temporaryPath, path, null);
         }
         finally
         {
